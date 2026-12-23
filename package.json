@@ -1,7 +1,7 @@
 {
  "name": "hopdesk",
  "displayName": "Hopdesk",
- "version": "0.19.2",
+ "version": "0.20.0",
  "publisher": "Srisivas-appdeveloper",
  "description": "Route tasks across Claude Code, Antigravity and Grok accounts with usage limits",
  "engines": {

@@ -130,13 +130,25 @@ function readLimit(a, info) {
 
 const AUTH = /not signed in|not authenticated|failed to authenticate|authentication_error|not logged in|please run \/login|invalid api key|oauth (session|token)[^\n]*(expired|revoked)/i;
 
-// Grok cannot ask for approval when run from here, so the extension asks and runs it again with that one thing allowed.
-async function askAllow(a, kind, what) {
-  const run = kind === 'Execute', pick = await vscode.window.showWarningMessage(`${a.name} wants to ${run ? 'run a command' : kind === 'Edit' ? 'change a file' : kind.toLowerCase()}`, { modal: true, detail: what }, 'Allow', 'Allow everything for this task');
-  return pick === 'Allow' ? ['--allow', `${run ? 'Bash' : kind}(${what})`] : pick ? ['--always-approve'] : null;
+// The AI programs cannot ask for approval when run from here, so the extension asks in a popup and runs the agent again with that allowed.
+// A grant is what the user has allowed so far in one task: exact commands, extra folders, or everything.
+const PARTS = /\s*(?:&&|\|\||;|\|)\s*/;
+async function askAllow(a, kind, what, grant) {
+  const g = { ...grant, n: (grant.n || 0) + 1 }, all = 'Allow everything for this task';
+  if (g.n > 12) return null; // shortcut: stops asking after 12 popups in one task, raise it if real tasks need more
+  if (kind === 'run') {
+    const first = what.trim().split(/\s+/)[0], simple = !PARTS.test(what) && /^[\w.\/-]+$/.test(first), always = `Always allow "${first}" commands`;
+    const pick = await vscode.window.showWarningMessage(`${a.name} wants to run a command`, { modal: true, detail: what.slice(0, 600) }, 'Allow', ...(simple ? [always] : []), all);
+    if (pick === always) { const cfg = vscode.workspace.getConfiguration('hopdesk'), list = cfg.get('allowedCommands') || []; if (!list.includes(first)) await cfg.update('allowedCommands', [...list, first], vscode.ConfigurationTarget.Global); return g; }
+    return pick === all ? { ...g, all: true } : pick ? { ...g, rules: [...new Set([...g.rules, what, ...what.split(PARTS)])] } : null;
+  }
+  const dir = kind === 'file' ? path.dirname(what) : '', keep = 'Always allow this folder';
+  const pick = await vscode.window.showWarningMessage(`${a.name} wants to ${dir ? 'use a file outside the project' : 'do something it needs permission for'}`, { modal: true, detail: dir ? `${what}\n\n"Allow" gives it the folder ${dir} for this task.` : what }, ...(dir ? ['Allow', keep] : []), all);
+  if (pick === keep) await setPrefs({ folders: [...new Set([...prefs().folders, dir])].slice(0, 20) });
+  return pick === all ? { ...g, all: true } : pick ? { ...g, dirs: [...new Set([...g.dirs, dir])] } : null;
 }
 
-function exec(a, prompt, cwd, resume, extra = []) {
+function exec(a, prompt, cwd, resume, extra = { rules: [], dirs: [], all: false }) {
   const claude = a.provider === 'claude', grok = a.provider === 'grok', stream = claude || grok; // Grok can speak Claude Code's line-by-line format
   const cmd = cli(a);
   const args = claude ? ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits']
@@ -145,15 +157,16 @@ function exec(a, prompt, cwd, resume, extra = []) {
   if (a.model) args.push(grok ? '-m' : '--model', a.model);
   if (claude && a.think) args.push('--effort', 'max');
   if (resume) args.push(claude ? '--resume' : grok ? '-r' : '--conversation', resume);
-  const dirs = folders().filter(d => d !== cwd);
+  const dirs = [...new Set([...folders(), ...extra.dirs])].filter(d => d !== cwd);
   if (claude && dirs.length) args.push('--add-dir', ...dirs);
   if (!claude && !(grok && resume)) dirs.forEach(d => args.push('--add-dir', d)); // Grok refuses --add-dir on a resumed session, which keeps its folders
   const allowed = vscode.workspace.getConfiguration('hopdesk').get('allowedCommands') || [];
-  if (claude && allowed.length) args.push('--allowedTools', ...allowed.map(c => `Bash(${c} *)`));
-  if (a.provider === 'gemini') args.push(...extra);
-  if (grok) { allowed.forEach(c => args.push('--allow', `Bash(${c}*)`)); [cwd, ...dirs].forEach(d => args.push('--allow', `Edit(${d}/**)`)); args.push(...extra); } // real Grok ignores acceptEdits, so edits are allowed folder by folder
+  if (extra.all) claude ? args[args.indexOf('acceptEdits')] = 'bypassPermissions' : args.push(grok ? '--always-approve' : '--dangerously-skip-permissions');
+  const rules = [...allowed.map(c => `Bash(${c}${claude ? ' ' : ''}*)`), ...extra.rules.map(r => `Bash(${r})`)];
+  if (claude && rules.length) args.push('--allowedTools', ...rules);
+  if (grok) [...rules, ...[cwd, ...dirs].map(d => `Edit(${d}/**)`)].forEach(r => args.push('--allow', r)); // real Grok ignores acceptEdits, so edits are allowed folder by folder
   return new Promise(resolve => {
-    let buf = '', err = '', text = '', failed = false, session = '';
+    let buf = '', err = '', text = '', failed = false, session = '', denials = [];
     const child = cp.spawn(cmd, args, { cwd, env: env(a) });
     children.add(child);
     child.stdin.end(claude ? prompt : undefined);
@@ -171,7 +184,7 @@ function exec(a, prompt, cwd, resume, extra = []) {
             else say('tool', label, a.name);
           }
         }
-      if (m.type === 'result') { text = m.result || ''; failed = !!m.is_error; }
+      if (m.type === 'result') { text = m.result || ''; failed = !!m.is_error; denials = m.permission_denials || []; }
     };
     child.stdout.on('data', d => {
       buf += d;
@@ -190,13 +203,14 @@ function exec(a, prompt, cwd, resume, extra = []) {
       }
       const ok = code === 0 && !failed && !!text;
       const all = `${err}\n${ok ? '' : text}`;
-      const need = grok && !ok && session && all.match(/permission required: (\w+) `([^`]+)` was not run/);
-      if (need) return askAllow(a, need[1], need[2]).then(more => resolve(more ? exec(a, 'You now have permission for that. Continue the task.', cwd, session, [...extra, ...more])
-        : { ok: false, session, text: `You did not allow ${a.name} to ${need[1] === 'Execute' ? 'run' : 'change'} ${need[2]}` }));
-      // Antigravity cannot ask either, and can only be allowed everything at once, so the popup says exactly that.
-      const deny = a.provider === 'gemini' && !ok && !extra.length && all.match(/required the "(\w+)" permission that headless mode cannot prompt/);
-      if (deny) return vscode.window.showWarningMessage(`${a.name} needs a permission it cannot ask for`, { modal: true, detail: `It tried to ${deny[1] === 'read_file' ? 'read a file outside the project folder' : `use "${deny[1]}"`}. Antigravity can only be allowed everything at once: for this task it would read and change files and run commands without asking.\n\nTo avoid this next time, add that folder in Settings under folder access.` }, 'Allow everything for this task')
-        .then(yes => resolve(yes ? exec(a, prompt, cwd, resume, ['--dangerously-skip-permissions']) : { ok: false, session, text: `You did not allow ${a.name} to go outside the project folder. To let it, add that folder in Settings under folder access.` }));
+      // What was refused, if anything: a command to run, a file outside the project, or something else.
+      let want = null, m;
+      if (claude && denials.length && !extra.all) { const d = denials[0], i = d.tool_input || {}, f = i.file_path || i.path || i.notebook_path; want = d.tool_name === 'Bash' ? ['run', String(i.command || '')] : f ? ['file', String(f)] : ['other', `It tried to use "${d.tool_name}".`]; }
+      else if (grok && !ok && session && (m = all.match(/permission required: (\w+) `([^`]+)` was not run/))) want = m[1] === 'Execute' ? ['run', m[2]] : m[1] === 'Edit' ? ['file', m[2]] : ['other', `${m[1]} ${m[2]}`];
+      else if (!stream && !ok && !extra.all && (m = all.match(/required the "(\w+)" permission that headless mode cannot prompt/)))
+        want = ['other', `It tried to ${m[1] === 'read_file' ? 'read a file outside the project folder' : `use "${m[1]}"`}. Antigravity can only be allowed everything at once: for this task it would read and change files and run commands without asking.\n\nTo avoid this next time, add that folder in Settings under folder access.`];
+      if (want && !stopped) return askAllow(a, want[0], want[1], extra).then(g => resolve(g ? exec(a, stream && session ? 'You now have permission for what was refused. Continue the task.' : prompt, cwd, stream && session ? session : resume, g)
+        : ok ? { ok, session, text } : { ok: false, session, text: `You did not allow what ${a.name} asked for, so it stopped.` }));
       const loggedOut = !ok && AUTH.test(all);
       const limited = !ok && !loggedOut && (current(a).blocked || /rate.?limit|usage limit|quota|RESOURCE_EXHAUSTED|429/i.test(all));
       resolve({ ok, limited, loggedOut, session, lost: !ok && !!resume && LOST.test(all), text: ok ? text : all.trim() || `exit code ${code}` });

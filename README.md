@@ -28,7 +28,7 @@ The dashboard has three screens. **Usage** opens first and shows each account wi
 - **Grok**: in Settings, Add account, choose the service Grok. It needs the Grok program installed and signed in. One Grok account per computer.
 - Models: in any account's settings, choose which model it uses (for example opus, sonnet or haiku for Claude). "Default" leaves the choice to the service.
 - Deep thinking: in a Claude account's settings, tick "Think deeply, then let the next agent check its answer". That account then thinks as hard as it can, and the next available agent checks its answer.
-- Grok edits files in your project and the folders you gave access to. For anything else (another file, a command) a popup asks you to allow it first.
+- Permissions: agents change files in your project freely. When one needs to run a command (for example adb, a build or tests) or use a file outside the project, a popup asks you. You can allow it once, always allow that command or folder, or allow everything for the task.
 - **Accounts and priority**: add, edit, reorder, remove, sign in and out.
 - **Folder access**: the open project is always included. Add other folders (home folder, an external drive) and the AIs can read and change files there too, without asking first. A folder that is missing, such as an unplugged drive, is skipped.
 - **Your instructions**: text every account must follow, for every project or for this project only.
