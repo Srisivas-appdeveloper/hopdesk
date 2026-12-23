@@ -114,6 +114,7 @@ input, select, textarea { font: inherit; color: var(--vscode-input-foreground, i
 .role.on:hover:not(:disabled) { background: linear-gradient(135deg, #c4684a, #6a4ce6); }
 .spacer { flex: 1; }
 .lim { display: flex; align-items: center; gap: 8px; flex: none; color: var(--muted); font-size: 12px; }
+.lim select { padding: 3px 6px; font-size: 12px; max-width: 190px; }
 .lim input { width: 130px; padding: 0; accent-color: var(--accent); border: 0; background: transparent; }
 .lim b { color: var(--vscode-foreground); font-variant-numeric: tabular-nums; min-width: 38px; text-align: right; }
 .set textarea { width: 100%; min-height: 84px; resize: vertical; display: block; margin: 6px 0 14px; border-radius: 8px; padding: 9px 11px; }
@@ -395,7 +396,7 @@ button.primary, .fill, .role.on, .welcome .sym, dialog, .nav:hover:not(:disabled
       <label><input type="checkbox" id="fDocs"> Docs</label>
     </div></fieldset>
   <label>Model <select id="fModel"></select></label>
-  <label id="fThinkWrap"><input type="checkbox" id="fThink"> Think deeply, then let the next agent check its answer</label>
+  <div class="checks" id="fThinkWrap" style="margin-bottom:12px"><label><input type="checkbox" id="fThink"> Think deeply, then let the next agent check its answer</label></div>
   <label id="fLimWrap">Stop using it at this usage % <input id="fLim" type="number" min="1" max="100" value="60"></label>
   <div id="fErr" class="bad" role="alert"></div>
   <div class="actions"><button id="fCancel">Cancel</button><button id="fSave" class="primary">Save</button></div>
@@ -505,7 +506,8 @@ function updFiles() {
 }
 function updSettings() {
   const w = $('sAccts');
-  if (!dragName) {
+  const open = document.activeElement; // a model list that is open must not be redrawn under the user
+  if (!dragName && !(open && open.tagName === 'SELECT' && w.contains(open))) {
     w.textContent = '';
     const names = S.accounts.map(a => a.name);
     const reorder = (name, to) => { const l = names.filter(n => n !== name); l.splice(Math.max(0, Math.min(l.length, to)), 0, name); if (l.join('\n') !== names.join('\n')) send('orderAccounts', { names: l }); };
@@ -542,7 +544,9 @@ function updSettings() {
       range.addEventListener('input', () => { val.textContent = range.value + '%'; });
       range.addEventListener('change', () => send('setLimit', { name: a.name, limit: Number(range.value) }));
       lim.append(range, val);
-      r2.append(el('span', 'spacer'), lim);
+      const ml = el('label', 'lim', 'Model'), ms = document.createElement('select'); fillModels(ms, a.models, a.provider, a.model);
+      ms.title = 'Which model ' + a.name + ' uses'; ms.addEventListener('change', () => { send('setModel', { name: a.name, model: ms.value }); ms.blur(); }); ml.append(ms);
+      r2.append(el('span', 'spacer'), ml, lim);
       c.append(r1, r2); w.append(c);
     });
     if (!S.accounts.length) w.append(el('div', 'empty', 'No accounts yet. Use Add account to connect one.'));
@@ -726,11 +730,14 @@ const MODELS = { claude: ['fable', 'opus', 'sonnet', 'haiku'], grok: ['grok-4.7'
   gemini: ['gemini-helium-xhigh', 'gemini-helium-high', 'gemini-helium-medium', 'gemini-helium-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low'] };
 function formShape() {
   $('fDirWrap').hidden = $('fThinkWrap').hidden = $('fProv').value !== 'claude';
-  const a = editing && S ? S.accounts.find(x => x.name === editing) : null, cur = a ? a.model : '', s = $('fModel');
-  const list = a && a.models.length ? a.models : MODELS[$('fProv').value] || [];
+  const a = editing && S ? S.accounts.find(x => x.name === editing) : null;
+  fillModels($('fModel'), a ? a.models : [], $('fProv').value, a ? a.model : '');
+}
+function fillModels(s, live, provider, cur) {
+  const list = live && live.length ? live : MODELS[provider] || [];
   s.textContent = '';
-  [''].concat(list, list.includes(cur) || !cur ? [] : [cur]).forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m || 'Default (the service decides)'; s.append(o); });
-  s.value = cur;
+  [''].concat(list, list.includes(cur) || !cur ? [] : [cur]).forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m || 'Default model'; s.append(o); });
+  s.value = cur || '';
 }
 function openSign(name) { signName = name; sawSign = false; $('sCode').value = ''; updSign(); if (!$('sign').open) $('sign').showModal(); }
 function updSign() {

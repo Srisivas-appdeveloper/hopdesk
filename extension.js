@@ -150,6 +150,7 @@ function exec(a, prompt, cwd, resume, extra = []) {
   if (!claude && !(grok && resume)) dirs.forEach(d => args.push('--add-dir', d)); // Grok refuses --add-dir on a resumed session, which keeps its folders
   const allowed = vscode.workspace.getConfiguration('hopdesk').get('allowedCommands') || [];
   if (claude && allowed.length) args.push('--allowedTools', ...allowed.map(c => `Bash(${c} *)`));
+  if (a.provider === 'gemini') args.push(...extra);
   if (grok) { allowed.forEach(c => args.push('--allow', `Bash(${c}*)`)); [cwd, ...dirs].forEach(d => args.push('--allow', `Edit(${d}/**)`)); args.push(...extra); } // real Grok ignores acceptEdits, so edits are allowed folder by folder
   return new Promise(resolve => {
     let buf = '', err = '', text = '', failed = false, session = '';
@@ -192,6 +193,10 @@ function exec(a, prompt, cwd, resume, extra = []) {
       const need = grok && !ok && session && all.match(/permission required: (\w+) `([^`]+)` was not run/);
       if (need) return askAllow(a, need[1], need[2]).then(more => resolve(more ? exec(a, 'You now have permission for that. Continue the task.', cwd, session, [...extra, ...more])
         : { ok: false, session, text: `You did not allow ${a.name} to ${need[1] === 'Execute' ? 'run' : 'change'} ${need[2]}` }));
+      // Antigravity cannot ask either, and can only be allowed everything at once, so the popup says exactly that.
+      const deny = a.provider === 'gemini' && !ok && !extra.length && all.match(/required the "(\w+)" permission that headless mode cannot prompt/);
+      if (deny) return vscode.window.showWarningMessage(`${a.name} needs a permission it cannot ask for`, { modal: true, detail: `It tried to ${deny[1] === 'read_file' ? 'read a file outside the project folder' : `use "${deny[1]}"`}. Antigravity can only be allowed everything at once: for this task it would read and change files and run commands without asking.\n\nTo avoid this next time, add that folder in Settings under folder access.` }, 'Allow everything for this task')
+        .then(yes => resolve(yes ? exec(a, prompt, cwd, resume, ['--dangerously-skip-permissions']) : { ok: false, session, text: `You did not allow ${a.name} to go outside the project folder. To let it, add that folder in Settings under folder access.` }));
       const loggedOut = !ok && AUTH.test(all);
       const limited = !ok && !loggedOut && (current(a).blocked || /rate.?limit|usage limit|quota|RESOURCE_EXHAUSTED|429/i.test(all));
       resolve({ ok, limited, loggedOut, session, lost: !ok && !!resume && LOST.test(all), text: ok ? text : all.trim() || `exit code ${code}` });
@@ -575,6 +580,7 @@ function openDashboard() {
     else if (m.cmd === 'signout') signOut(a);
     else if (m.cmd === 'removeAccount') removeAccount(a);
     else if (m.cmd === 'setLimit') { const n = Math.round(Number(m.limit)); if (n >= 1 && n <= 100) setAccounts(accounts().map(x => x.name === a.name ? { ...x, limit: n } : x)); }
+    else if (m.cmd === 'setModel') { const v = String(m.model || ''); if (/^[\w.:\[\]-]{0,60}$/.test(v)) setAccounts(accounts().map(x => { if (x.name !== a.name) return x; const y = { ...x }; if (v) y.model = v; else delete y.model; return y; })); }
     else if (m.cmd === 'setRoles') setAccounts(accounts().map(x => x.name === a.name ? { ...x, roles: ['heavy', 'helper', 'docs'].filter(r => Array.isArray(m.roles) && m.roles.includes(r)) } : x));
     else if (m.cmd === 'moveAccount') { const all = accounts(), i = all.findIndex(x => x.name === a.name), l = all.filter((x, n) => n !== i); l.splice(Math.max(0, i - 1), 0, all[i]); setAccounts(l); }
   });
