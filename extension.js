@@ -27,7 +27,8 @@ function briefing() {
   if (p.memory.length) parts.push(`Notes remembered from earlier chats:\n${p.memory.map(m => `- ${m}`).join('\n')}`);
   if (dirs.length) parts.push(`Besides the project folder, you may read and edit files in these folders when the task needs it: ${dirs.join(', ')}`);
   parts.push('How to write your final reply: the reader is not a programmer. Start with the result in one or two plain sentences. Then give the details as a short numbered list, one point per line. Use simple words, no jargon, and do not describe your own steps or thinking. If you fixed an error or bug, use three labelled lines: "Issue:" what was wrong, "Cause:" why it happened, "Fix:" what you changed. When you changed files, add a table with the columns File | Before | After. Use tables whenever you compare things.');
-  parts.push(`When work remains or could be shared out, end with a table headed "Next steps" with the columns Task | Agent | Why. Agent must be one of: ${accounts().map(a => a.name).join(', ')}. Each Task must be a complete instruction that agent could carry out on its own.`);
+  parts.push('Do the whole job yourself in this session. You can run terminal commands here: builds, tests, adb and other device tools, installing and launching apps, and anything else the task needs. You can also use files outside the project. If something needs approval, just try it: the user is asked in a popup and you then continue. Never tell the user to open another session, to enable command access, or to run commands themselves, and never say this session cannot run commands without having tried.');
+  parts.push(`Only when work truly remains after you have tried, or when the user asked for work to be shared out, end with a table headed "Next steps" with the columns Task | Agent | Why. Agent must be one of: ${accounts().map(a => a.name).join(', ')}. Each Task must be a complete instruction that agent could carry out on its own.`);
   parts.push('When the user asks you to remember something for later, or states a lasting preference, end your reply with a line of the form "REMEMBER: <one short sentence>". Otherwise never write such a line.');
   return `${parts.join('\n\n')}\n\n`;
 }
@@ -208,7 +209,7 @@ function exec(a, prompt, cwd, resume, extra = { rules: [], dirs: [], all: false 
       if (claude && denials.length && !extra.all) { const d = denials[0], i = d.tool_input || {}, f = i.file_path || i.path || i.notebook_path; want = d.tool_name === 'Bash' ? ['run', String(i.command || '')] : f ? ['file', String(f)] : ['other', `It tried to use "${d.tool_name}".`]; }
       else if (grok && !ok && session && (m = all.match(/permission required: (\w+) `([^`]+)` was not run/))) want = m[1] === 'Execute' ? ['run', m[2]] : m[1] === 'Edit' ? ['file', m[2]] : ['other', `${m[1]} ${m[2]}`];
       else if (!stream && !ok && !extra.all && (m = all.match(/required the "(\w+)" permission that headless mode cannot prompt/)))
-        want = ['other', `It tried to ${m[1] === 'read_file' ? 'read a file outside the project folder' : `use "${m[1]}"`}. Antigravity can only be allowed everything at once: for this task it would read and change files and run commands without asking.\n\nTo avoid this next time, add that folder in Settings under folder access.`];
+        want = ['other', `It tried to ${m[1] === 'read_file' ? 'read a file outside the project folder' : m[1] === 'command' ? 'run a command' : `use "${m[1]}"`}. Antigravity can only be allowed everything at once: for this task it would read and change files and run commands without asking.\n\nTo avoid this next time, add that folder in Settings under folder access.`];
       if (want && !stopped) return askAllow(a, want[0], want[1], extra).then(g => resolve(g ? exec(a, stream && session ? 'You now have permission for what was refused. Continue the task.' : prompt, cwd, stream && session ? session : resume, g)
         : ok ? { ok, session, text } : { ok: false, session, text: `You did not allow what ${a.name} asked for, so it stopped.` }));
       const loggedOut = !ok && AUTH.test(all);
@@ -267,7 +268,7 @@ async function run(opts) {
       from = null;
       out.appendLine(`\n=== ${type} task → ${a.name} ===`);
       // agy denies every shell command in print mode, and one denial ends the turn with no output.
-      const noShell = a.provider !== 'gemini' ? '' : 'Shell commands are not available in this session and any attempt ends the task. Use only your file tools to list, read and edit files.\n\n';
+      const noShell = ''; // Antigravity used to be told it has no shell; now a refused command opens the allow popup instead
       const mine = chat.sessions[a.name], brief = briefing();
       const prompt = resumed => {
         if (resumed) {
@@ -308,7 +309,7 @@ async function run(opts) {
         for (const v of a.think ? accounts().filter(x => x.name !== a.name && available(x) && !needLogin[x.name]) : []) {
           if (stopped) break;
           task = { ...task, account: v.name }; log('start', `${v.name} is checking ${a.name}'s answer`);
-          const c = await exec(v, `${v.provider === 'gemini' ? 'Shell commands are not available in this session and any attempt ends the task. Use only your file tools.\n\n' : ''}${brief}Another AI agent, ${a.name}, has just handled this request in this project folder: ${task_}\n\nIts answer:\n${r.text.slice(0, 6000)}\n\nCheck that work independently. Read the files it changed. Run the project's tests or build if it has them and you can. Fix small mistakes yourself. Start your reply with a verdict (Correct, or Has problems), then say what you checked, then list anything wrong or still missing.`, root);
+          const c = await exec(v, `${brief}Another AI agent, ${a.name}, has just handled this request in this project folder: ${task_}\n\nIts answer:\n${r.text.slice(0, 6000)}\n\nCheck that work independently. Read the files it changed. Run the project's tests or build if it has them and you can. Fix small mistakes yourself. Start your reply with a verdict (Correct, or Has problems), then say what you checked, then list anything wrong or still missing.`, root);
           if (c.ok) { say('answer', c.text, `check by ${v.name}`); chat.turns.push({ role: 'assistant', account: v.name, text: `[Check of ${a.name}'s answer]\n${c.text.slice(0, 3000)}` }); break; }
           if (c.missing || c.loggedOut || c.limited) continue; // that agent cannot work right now, so the next one checks
           if (!stopped) say('error', `The check did not finish: ${c.text.slice(-600)}`, v.name);
@@ -356,7 +357,7 @@ const SKILL = { heavy: 'hard coding work', helper: 'small jobs, tests and review
 // result. given: parts the user already assigned with @names, so no planning. No fallback: a failed part is reported.
 async function runTeam(task_, team, root, given) {
   const names = team.map(a => a.name), started = Date.now(), n = team.length;
-  const noShell = a => a.provider !== 'gemini' ? '' : 'Shell commands are not available in this session and any attempt ends the task. Use only your file tools to list, read and edit files.\n\n';
+  const noShell = () => '';
   busy = true; stopped = false; teamMode = true;
   say('task', task_);
   task = { task: task_.length > 90 ? `${task_.slice(0, 90)}…` : task_, type: 'team', account: names[0], accounts: [names[0]], started };
