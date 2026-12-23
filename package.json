@@ -1,0 +1,171 @@
+{
+ "name": "hopdesk",
+ "displayName": "Hopdesk",
+ "version": "0.19.0",
+ "publisher": "Srisivas-appdeveloper",
+ "description": "Route tasks across Claude Code, Antigravity and Grok accounts with usage limits",
+ "engines": {
+  "vscode": "^1.85.0"
+ },
+ "main": "./extension.js",
+ "icon": "icon.png",
+ "license": "MIT",
+ "activationEvents": [
+  "onStartupFinished"
+ ],
+ "capabilities": {
+  "untrustedWorkspaces": {
+   "supported": false
+  }
+ },
+ "contributes": {
+  "commands": [
+   {
+    "command": "hopdesk.dashboard",
+    "title": "Hopdesk: Open Dashboard",
+    "icon": {
+     "light": "icon-light.svg",
+     "dark": "icon-dark.svg"
+    }
+   },
+   {
+    "command": "hopdesk.run",
+    "title": "Hopdesk: Run Task"
+   },
+   {
+    "command": "hopdesk.login",
+    "title": "Hopdesk: Log In Account"
+   },
+   {
+    "command": "hopdesk.status",
+    "title": "Hopdesk: Usage Status"
+   },
+   {
+    "command": "hopdesk.stop",
+    "title": "Hopdesk: Stop Task"
+   },
+   {
+    "command": "hopdesk.reset",
+    "title": "Hopdesk: Reset Usage"
+   }
+  ],
+  "viewsContainers": {
+   "activitybar": [
+    {
+     "id": "hopdesk",
+     "title": "Hopdesk",
+     "icon": "icon.svg"
+    }
+   ]
+  },
+  "views": {
+   "hopdesk": [
+    {
+     "id": "hopdesk.accounts",
+     "name": "Accounts"
+    }
+   ]
+  },
+  "viewsWelcome": [
+   {
+    "view": "hopdesk.accounts",
+    "contents": "No accounts yet.\n[Open Hopdesk](command:hopdesk.dashboard)"
+   }
+  ],
+  "menus": {
+   "editor/title": [
+    {
+     "command": "hopdesk.dashboard",
+     "group": "navigation"
+    }
+   ],
+   "view/title": [
+    {
+     "command": "hopdesk.dashboard",
+     "when": "view == hopdesk.accounts",
+     "group": "navigation"
+    }
+   ]
+  },
+  "configuration": {
+   "title": "Hopdesk",
+   "properties": {
+    "hopdesk.accounts": {
+     "type": "array",
+     "scope": "machine",
+     "description": "Accounts in priority order. provider: claude | gemini | grok. limit: stop using at this % (Claude only). configDir: Claude login folder, blank = Claude Code's own default.",
+     "items": {
+      "type": "object"
+     },
+     "default": [
+      {
+       "name": "claude-main",
+       "provider": "claude",
+       "configDir": "~/.claude",
+       "roles": [
+        "heavy"
+       ],
+       "limit": 60
+      },
+      {
+       "name": "claude-2",
+       "provider": "claude",
+       "configDir": "~/.claude-account2",
+       "roles": [
+        "helper"
+       ],
+       "limit": 60
+      },
+      {
+       "name": "gemini",
+       "provider": "gemini",
+       "roles": [
+        "docs"
+       ]
+      }
+     ]
+    },
+    "hopdesk.teamCheck": {
+     "type": "boolean",
+     "scope": "machine",
+     "default": true,
+     "description": "After a team of agents finishes, one of them runs and checks the whole result. Uses a little more of that account."
+    },
+    "hopdesk.allowedCommands": {
+     "type": "array",
+     "scope": "machine",
+     "description": "Commands Claude may run without asking, with any arguments. Empty = none added.",
+     "items": {
+      "type": "string"
+     },
+     "default": [
+      "npm test",
+      "npm run test",
+      "yarn test",
+      "pnpm test",
+      "npx jest",
+      "npx vitest",
+      "pytest",
+      "python -m pytest",
+      "python3 -m pytest",
+      "go test",
+      "cargo test",
+      "graphify"
+     ]
+    }
+   }
+  }
+ },
+ "categories": [
+  "AI",
+  "Chat",
+  "Other"
+ ],
+ "keywords": [
+  "ai",
+  "agents",
+  "claude",
+  "antigravity",
+  "chat"
+ ]
+}
